@@ -1,0 +1,263 @@
+## =========================================================================
+## Internal helpers for multiple-imputation (MI) analyses
+##
+## MiCARA never selects or averages completed datasets. Each analysis is
+## repeated on every completed dataset and the per-dataset estimates are
+## combined with Rubin's rules (Rubin, 1987) using the Barnard-Rubin (1999)
+## small-sample degrees of freedom, as implemented in mice::pool.scalar().
+## =========================================================================
+
+
+#' Decide which metadata table(s) an analysis must be run on
+#'
+#' @param micara_obj A \code{micara_input} / \code{micara_imputed} object.
+#' @param analysis_vars Metadata columns that enter the analysis model.
+#' @param pool_imputations Logical; pool across completed datasets.
+#' @param verbose Logical.
+#' @param caller Character label used in messages.
+#'
+#' @return A list with elements \code{pooled} (logical), \code{metadata_list}
+#'   (list of metadata data frames to analyse), \code{m} (number of completed
+#'   datasets available), \code{imputed_vars_used} and \code{reason}.
+#' @keywords internal
+#' @noRd
+.resolve_imputation_plan <- function(micara_obj,
+                                     analysis_vars,
+                                     pool_imputations = TRUE,
+                                     verbose = TRUE,
+                                     caller = "analysis") {
+    if (!is.logical(pool_imputations) || length(pool_imputations) != 1L ||
+        is.na(pool_imputations)) {
+        stop("'pool_imputations' must be TRUE or FALSE.", call. = FALSE)
+    }
+
+    imputed_metadata <- micara_obj$imputed_metadata
+    has_imputations <- isTRUE(micara_obj$imputation_performed) &&
+        is.list(imputed_metadata) && length(imputed_metadata) >= 1L
+
+    if (!has_imputations) {
+        return(list(
+            pooled = FALSE,
+            metadata_list = list(micara_obj$metadata),
+            m = 1L,
+            imputed_vars_used = character(0),
+            reason = "no multiply imputed metadata available"
+        ))
+    }
+
+    m <- length(imputed_metadata)
+    analysis_vars <- unique(stats::na.omit(as.character(analysis_vars)))
+    imputed_vars_used <- intersect(analysis_vars, micara_obj$imputed_vars)
+
+    ## If none of the analysis variables differ between completed datasets,
+    ## all m analyses would be identical: run a single analysis instead.
+    varies <- length(imputed_vars_used) > 0L &&
+        !.columns_identical_across(imputed_metadata, imputed_vars_used)
+
+    if (!varies) {
+        if (verbose) {
+            message(
+                "[Info] ", caller, ": none of the model covariates differ between ",
+                "the ", m, " completed datasets; a single analysis is performed ",
+                "(pooling is not required)."
+            )
+        }
+        return(list(
+            pooled = FALSE,
+            metadata_list = list(imputed_metadata[[1L]]),
+            m = m,
+            imputed_vars_used = imputed_vars_used,
+            reason = "model covariates identical across completed datasets"
+        ))
+    }
+
+    if (!pool_imputations) {
+        warning(
+            caller, ": 'pool_imputations = FALSE' analyses only the first of ",
+            m, " completed datasets. Standard errors, p-values and q-values ",
+            "then ignore the uncertainty due to missing covariate values; use ",
+            "this setting for exploratory runs only.",
+            call. = FALSE
+        )
+        return(list(
+            pooled = FALSE,
+            metadata_list = list(imputed_metadata[[1L]]),
+            m = m,
+            imputed_vars_used = imputed_vars_used,
+            reason = "pool_imputations = FALSE (first completed dataset only)"
+        ))
+    }
+
+    list(
+        pooled = TRUE,
+        metadata_list = imputed_metadata,
+        m = m,
+        imputed_vars_used = imputed_vars_used,
+        reason = NA_character_
+    )
+}
+
+
+#' Are the given columns identical in every data frame of a list?
+#' @keywords internal
+#' @noRd
+.columns_identical_across <- function(df_list, columns, rows = NULL) {
+    if (length(df_list) <= 1L || length(columns) == 0L) {
+        return(TRUE)
+    }
+    reference <- df_list[[1L]]
+    ref_rows <- if (is.null(rows)) seq_len(nrow(reference)) else match(rows, reference$sample_id)
+
+    for (k in seq_along(df_list)[-1L]) {
+        current <- df_list[[k]]
+        cur_rows <- if (is.null(rows)) seq_len(nrow(current)) else match(rows, current$sample_id)
+        for (v in columns) {
+            a <- reference[[v]][ref_rows]
+            b <- current[[v]][cur_rows]
+            if (is.factor(a)) a <- as.character(a)
+            if (is.factor(b)) b <- as.character(b)
+            if (!identical(a, b)) {
+                return(FALSE)
+            }
+        }
+    }
+    TRUE
+}
+
+
+#' Recover complete-data t degrees of freedom from a t statistic and p-value
+#'
+#' ANCOM-BC2 computes two-sided p-values as \code{2 * pt(abs(W), df)} with
+#' feature-specific residual (fixed-effects) or Satterthwaite (mixed-model)
+#' degrees of freedom, but does not return \code{df}. Because the tail
+#' probability is strictly decreasing in \code{df} for fixed \code{|W| > 0},
+#' the \code{df} can be recovered exactly by a vectorised bisection on the
+#' log scale. Cells where the equation is numerically ill-posed (p-value
+#' underflow, \code{W} approximately zero, or missing values) return
+#' \code{NA}.
+#'
+#' @param W Numeric vector (or matrix) of t statistics.
+#' @param p Numeric vector (or matrix) of two-sided p-values.
+#' @param df_min,df_max Search interval for the degrees of freedom.
+#' @param iterations Number of bisection steps.
+#' @return Numeric vector/matrix of the same shape as \code{W}. Values above
+#'   \code{df_max} are returned as \code{Inf} (normal reference).
+#' @keywords internal
+#' @noRd
+.recover_t_df <- function(W, p, df_min = 0.1, df_max = 1e6, iterations = 60L) {
+    dims <- dim(W)
+    W <- abs(as.numeric(W))
+    p <- as.numeric(p)
+    out <- rep(NA_real_, length(W))
+
+    ok <- is.finite(W) & is.finite(p) & W > 1e-8 & p > 1e-300 & p < 1 - 1e-10
+    if (any(ok)) {
+        w <- W[ok]
+        target <- p[ok]
+        tail_p <- function(log_df) 2 * stats::pt(w, df = exp(log_df), lower.tail = FALSE)
+
+        lo <- rep(log(df_min), length(w))
+        hi <- rep(log(df_max), length(w))
+        p_lo <- tail_p(lo) # largest achievable p (smallest df)
+        p_hi <- tail_p(hi) # smallest achievable p (largest df)
+
+        res <- rep(NA_real_, length(w))
+        above_max <- target <= p_hi
+        solvable <- target < p_lo & !above_max
+
+        res[above_max] <- Inf
+        if (any(solvable)) {
+            l <- lo[solvable]
+            h <- hi[solvable]
+            tg <- target[solvable]
+            ws <- w[solvable]
+            for (i in seq_len(iterations)) {
+                mid <- (l + h) / 2
+                p_mid <- 2 * stats::pt(ws, df = exp(mid), lower.tail = FALSE)
+                ## p decreases with df: if p(mid) > target the root lies above mid
+                go_up <- p_mid > tg
+                l[go_up] <- mid[go_up]
+                h[!go_up] <- mid[!go_up]
+            }
+            res[solvable] <- exp((l + h) / 2)
+        }
+        out[ok] <- res
+    }
+
+    if (!is.null(dims)) dim(out) <- dims
+    out
+}
+
+
+#' Pool a matrix of per-imputation estimates with Rubin's rules
+#'
+#' Each row is one parameter (e.g. one feature-by-coefficient log-fold change)
+#' and each column one completed dataset. Pooling is delegated to
+#' \code{mice::pool.scalar()} so that the total variance, Barnard-Rubin
+#' degrees of freedom and fraction of missing information follow the
+#' reference implementation exactly.
+#'
+#' @param Q Matrix (parameters x imputations) of point estimates.
+#' @param U Matrix (parameters x imputations) of within-imputation variances.
+#' @param dfcom Numeric vector of complete-data degrees of freedom per
+#'   parameter (\code{Inf} for a normal reference distribution).
+#' @return A data frame with columns \code{estimate} (pooled point estimate),
+#'   \code{se} (square root of the total variance), \code{statistic}
+#'   (\code{estimate / se}), \code{df}, \code{p} (two-sided, t reference),
+#'   \code{ubar}, \code{b}, \code{riv} (relative increase in variance),
+#'   \code{fmi} (fraction of missing information), \code{sign_consistent}
+#'   (all per-imputation estimates share the sign of the pooled estimate)
+#'   and \code{n_valid} (number of imputations with finite estimates).
+#'   Parameters with a missing estimate or variance in any completed dataset
+#'   are not pooled (all outputs \code{NA}).
+#' @keywords internal
+#' @noRd
+.pool_rubin_matrix <- function(Q, U, dfcom = Inf) {
+    Q <- as.matrix(Q)
+    U <- as.matrix(U)
+    if (!identical(dim(Q), dim(U))) {
+        stop("Internal error: estimate and variance matrices differ in shape.", call. = FALSE)
+    }
+    n_par <- nrow(Q)
+    m <- ncol(Q)
+    dfcom <- rep_len(as.numeric(dfcom), n_par)
+    dfcom[is.na(dfcom)] <- Inf
+
+    if (m < 2L) {
+        stop("Internal error: at least two completed datasets are required for pooling.", call. = FALSE)
+    }
+
+    na_num <- rep(NA_real_, n_par)
+    out <- data.frame(
+        estimate = na_num,
+        se = na_num,
+        statistic = na_num,
+        df = na_num,
+        p = na_num,
+        ubar = na_num,
+        b = na_num,
+        riv = na_num,
+        fmi = na_num,
+        sign_consistent = rep(NA, n_par),
+        n_valid = as.integer(rowSums(is.finite(Q) & is.finite(U)))
+    )
+    if (!is.null(rownames(Q))) rownames(out) <- rownames(Q)
+
+    poolable <- which(out$n_valid == m)
+    for (i in poolable) {
+        pooled <- mice::pool.scalar(Q = Q[i, ], U = U[i, ], n = dfcom[i] + 1, k = 1)
+        se <- sqrt(pooled$t)
+        stat <- if (se > 0) pooled$qbar / se else NA_real_
+        out$estimate[i] <- pooled$qbar
+        out$se[i] <- se
+        out$statistic[i] <- stat
+        out$df[i] <- pooled$df
+        out$p[i] <- if (is.finite(stat)) 2 * stats::pt(abs(stat), df = pooled$df, lower.tail = FALSE) else NA_real_
+        out$ubar[i] <- pooled$ubar
+        out$b[i] <- pooled$b
+        out$riv[i] <- pooled$r
+        out$fmi[i] <- pooled$fmi
+        out$sign_consistent[i] <- pooled$qbar != 0 && all(sign(Q[i, ]) == sign(pooled$qbar))
+    }
+    out
+}
