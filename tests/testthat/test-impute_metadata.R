@@ -136,3 +136,20 @@ test_that("imputed character covariates stay character", {
     
     expect_type(res$metadata$antibiotics, "character")
 })
+
+test_that("impute_metadata keeps every completed dataset", {
+    d <- make_test_data(abundance_scale = "counts", covariate_missing_frac = 0.2)
+    validated <- validate_inputs(d$taxa, d$pathways, d$metadata, verbose = FALSE)
+    miss <- is.na(validated$metadata$BMI)
+    
+    res <- impute_metadata(validated, impute_vars = "BMI", m = 3,
+                           imputation_index = 2, verbose = FALSE)
+    
+    expect_length(res$imputed_metadata, 3)
+    expect_identical(res$metadata, res$imputed_metadata[[2]])
+    for (k in 1:3) {
+        completed <- res$imputed_metadata[[k]]
+        expect_false(anyNA(completed$BMI))
+        expect_identical(completed$BMI[!miss], validated$metadata$BMI[!miss])
+    }
+})

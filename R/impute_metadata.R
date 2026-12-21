@@ -168,6 +168,7 @@ impute_metadata <- function(micara_obj,
         }
         micara_obj$imputation_performed <- FALSE
         micara_obj$mice_fit <- NULL
+        micara_obj$imputed_metadata <- NULL
         micara_obj$imputed_vars <- character(0)
         class(micara_obj) <- c("micara_imputed", class(micara_obj))
         return(micara_obj)
@@ -231,6 +232,7 @@ impute_metadata <- function(micara_obj,
         }
         micara_obj$imputation_performed <- FALSE
         micara_obj$mice_fit <- NULL
+        micara_obj$imputed_metadata <- NULL
         micara_obj$imputed_vars <- impute_vars
         class(micara_obj) <- c("micara_imputed", class(micara_obj))
         return(micara_obj)
@@ -275,22 +277,25 @@ impute_metadata <- function(micara_obj,
         }
     )
 
-    imputed_df <- mice::complete(mice_fit, imputation_index)
-
     ## ------------------------------------------------------------------
-    ## 6. Merge imputed values back into full metadata
+    ## 6. Build one completed metadata table per imputation
     ## ------------------------------------------------------------------
-
-    for (v in impute_vars) {
-        if (is.character(metadata[[v]])) {
-            metadata[[v]] <- as.character(imputed_df[[v]])
-        } else {
-            metadata[[v]] <- imputed_df[[v]]
+    
+    imputed_metadata <- lapply(seq_len(m), function(k) {
+        imputed_df <- mice::complete(mice_fit, k)
+        completed <- metadata
+        for (v in impute_vars) {
+            if (is.character(metadata[[v]])) {
+                completed[[v]] <- as.character(imputed_df[[v]])
+            } else {
+                completed[[v]] <- imputed_df[[v]]
+            }
         }
-    }
-
-
-    micara_obj$metadata <- metadata
+        completed
+    })
+    
+    micara_obj$metadata <- imputed_metadata[[imputation_index]]
+    micara_obj$imputed_metadata <- imputed_metadata
     micara_obj$mice_fit <- mice_fit
     micara_obj$imputed_vars <- impute_vars
     micara_obj$imputation_performed <- TRUE
