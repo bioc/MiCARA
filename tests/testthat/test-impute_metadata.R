@@ -106,7 +106,10 @@ test_that("impute_metadata uses single imputation by default", {
     d <- make_test_data(abundance_scale = "counts", covariate_missing_frac = 0.2)
     validated <- validate_inputs(d$taxa, d$pathways, d$metadata, verbose = FALSE)
     
-    res <- impute_metadata(validated, impute_vars = "BMI", verbose = FALSE)
+    expect_warning(
+        res <- impute_metadata(validated, impute_vars = "BMI", verbose = FALSE),
+        "m >= 5"
+    )
     
     expect_equal(res$mice_fit$m, 1)
     expect_false(anyNA(res$metadata$BMI))
@@ -132,7 +135,10 @@ test_that("imputed character covariates stay character", {
         confounders = c("age", "antibiotics"), verbose = FALSE
     )
     
-    res <- impute_metadata(validated, verbose = FALSE)
+    expect_warning(
+        res <- impute_metadata(validated, verbose = FALSE),
+        "m >= 5"
+    )
     
     expect_type(res$metadata$antibiotics, "character")
 })

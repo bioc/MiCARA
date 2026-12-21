@@ -14,7 +14,10 @@ test_that("print.micara_input gives a short summary and returns the object", {
 test_that("print shows imputed variables for micara_imputed objects", {
     d <- make_test_data(abundance_scale = "counts", covariate_missing_frac = 0.2)
     validated <- validate_inputs(d$taxa, d$pathways, d$metadata, verbose = FALSE)
-    imputed <- impute_metadata(validated, impute_vars = "BMI", verbose = FALSE)
+    expect_warning(
+        imputed <- impute_metadata(validated, impute_vars = "BMI", verbose = FALSE),
+        "m >= 5"
+    )
     
     expect_output(print(imputed), "Imputed: +BMI \\(single imputation\\)")
 })
