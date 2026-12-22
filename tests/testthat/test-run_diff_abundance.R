@@ -83,7 +83,8 @@ test_that("run_diff_abundance successfully fits model for single feature type ('
     expect_s3_class(res, "micara_diffab")
     expect_named(
         res,
-        c("ancombc2_fit", "res", "significant", "feature_type", "fix_formula", "rand_formula", "reference_level", "use_robust"),
+        c("ancombc2_fit", "res", "significant", "feature_type", "fix_formula", "rand_formula",
+          "reference_level", "use_robust", "imputation_res", "n_imputations"),
         ignore.order = TRUE
     )
     expect_equal(res$feature_type, "taxa")
@@ -143,7 +144,8 @@ test_that(".run_single() runs ANCOM-BC2 on one feature table", {
         reference_level = "healthy", disease_col = "disease",
         fix_effects = NULL, exclude_covariates = NULL, rand_effect = "study_name",
         p_adj_method = "BH", prv_cut = 0.10, alpha = 0.05, pairwise = FALSE,
-        struc_zero = TRUE, neg_lb = TRUE, pseudo_sens = TRUE, use_robust = TRUE,
+        struc_zero = TRUE, neg_lb = TRUE, pseudo_sens = TRUE, use_robust = TRUE, 
+        pool_imputations = TRUE,
         n_cores = 1, verbose = FALSE
     ))
     
