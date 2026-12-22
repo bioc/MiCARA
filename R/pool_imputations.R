@@ -261,3 +261,83 @@
     }
     out
 }
+
+
+#' Pool per-imputation ANCOM-BC2 result tables with Rubin's rules
+#'
+#' Every coefficient reported by \code{ancombc2()} (columns
+#' \code{lfc_<coef>}, \code{se_<coef>}, \code{W_<coef>}, \code{p_<coef>}) is
+#' pooled feature by feature with \code{.pool_rubin_matrix()}. The
+#' complete-data degrees of freedom are recovered from each imputation's
+#' \code{W} and \code{p} and their median is used. Multiplicity is then
+#' adjusted across features after pooling. A feature is flagged
+#' (\code{diff_<coef>}) when its pooled q-value is at most \code{alpha} and its
+#' log-fold change has the same sign in every completed dataset; the robust
+#' flag (\code{diff_robust_<coef>}) additionally requires ANCOM-BC2's
+#' pseudo-count sensitivity analysis to pass in every completed dataset.
+#'
+#' @param res_list List of \code{ancombc2()$res} data frames, one per
+#'   completed dataset.
+#' @param alpha Significance level for the pooled q-values.
+#' @param p_adj_method Multiplicity adjustment passed to \code{p.adjust()}.
+#' @return A data frame with one row per feature (column \code{taxon}) and, per
+#'   coefficient, \code{lfc_}, \code{se_}, \code{df_}, \code{W_}, \code{p_},
+#'   \code{q_}, \code{diff_}, \code{fmi_}, \code{sign_consistent_} and, when
+#'   the sensitivity analysis was run, \code{robust_fraction_},
+#'   \code{passed_ss_} and \code{diff_robust_} columns.
+#' @keywords internal
+#' @noRd
+.pool_ancombc2_res <- function(res_list, alpha = 0.05, p_adj_method = "BH") {
+    features <- Reduce(intersect, lapply(res_list, function(r) as.character(r$taxon)))
+    column <- function(name) {
+        vapply(res_list, function(r) {
+            as.numeric(r[[name]][match(features, as.character(r$taxon))])
+        }, numeric(length(features)))
+    }
+    as_matrix <- function(x) matrix(x, nrow = length(features))
+
+    coefs <- sub("^lfc_", "", grep("^lfc_", names(res_list[[1L]]), value = TRUE))
+    pooled_res <- data.frame(taxon = features, stringsAsFactors = FALSE)
+
+    for (coef in coefs) {
+        Q <- as_matrix(column(paste0("lfc_", coef)))
+        SE <- as_matrix(column(paste0("se_", coef)))
+        df_used <- .recover_t_df(
+            as_matrix(column(paste0("W_", coef))),
+            as_matrix(column(paste0("p_", coef)))
+        )
+        dfcom <- apply(df_used, 1L, function(x) {
+            if (all(is.na(x))) Inf else stats::median(x, na.rm = TRUE)
+        })
+
+        pooled <- .pool_rubin_matrix(Q, SE^2, dfcom)
+        ## unpooled features (missing in some imputation) count as p = 1 in
+        ## the adjustment and keep NA in the output
+        q <- stats::p.adjust(ifelse(is.na(pooled$p), 1, pooled$p), method = p_adj_method)
+        q[is.na(pooled$p)] <- NA_real_
+        sign_ok <- pooled$sign_consistent %in% TRUE
+        diff <- !is.na(q) & q <= alpha & sign_ok
+
+        pooled_res[[paste0("lfc_", coef)]] <- pooled$estimate
+        pooled_res[[paste0("se_", coef)]] <- pooled$se
+        pooled_res[[paste0("df_", coef)]] <- pooled$df
+        pooled_res[[paste0("W_", coef)]] <- pooled$statistic
+        pooled_res[[paste0("p_", coef)]] <- pooled$p
+        pooled_res[[paste0("q_", coef)]] <- q
+        pooled_res[[paste0("diff_", coef)]] <- diff
+        pooled_res[[paste0("fmi_", coef)]] <- pooled$fmi
+        pooled_res[[paste0("sign_consistent_", coef)]] <- pooled$sign_consistent
+
+        ss_col <- paste0("passed_ss_", coef)
+        if (ss_col %in% names(res_list[[1L]])) {
+            passed <- as_matrix(column(ss_col))
+            robust_fraction <- rowMeans(passed == 1, na.rm = TRUE)
+            robust_fraction[is.nan(robust_fraction)] <- NA_real_
+            passed_all <- robust_fraction %in% 1
+            pooled_res[[paste0("robust_fraction_", coef)]] <- robust_fraction
+            pooled_res[[paste0("passed_ss_", coef)]] <- passed_all
+            pooled_res[[paste0("diff_robust_", coef)]] <- diff & passed_all
+        }
+    }
+    pooled_res
+}

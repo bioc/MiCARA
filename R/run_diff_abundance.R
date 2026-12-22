@@ -54,6 +54,10 @@
 #' @param use_robust Logical; whether to use robust sensitivity flags
 #'   (\code{diff_robust_disease}) rather than standard differential abundance flags
 #'   (\code{diff_disease}) to define significance (default TRUE).
+#' @param pool_imputations Logical; if \code{micara_obj} holds several
+#'   completed datasets from \code{\link{impute_metadata}} (\code{m > 1}),
+#'   fit ANCOM-BC2 on each of them and pool the results with Rubin's rules
+#'   (default TRUE). See the section \emph{Multiple imputation}.
 #' @param n_cores Integer specifying the number of CPU cores for parallel processing
 #'   (default 1).
 #' @param verbose Logical; print progress and summary report to console (default TRUE).
@@ -122,6 +126,7 @@ run_diff_abundance <- function(
   neg_lb = TRUE,
   pseudo_sens = TRUE,
   use_robust = TRUE,
+  pool_imputations = TRUE,
   n_cores = 1, # Primary argument for cores
   verbose = TRUE
 ) {
@@ -243,6 +248,7 @@ run_diff_abundance <- function(
         p_adj_method = p_adj_method, prv_cut = prv_cut, alpha = alpha,
         pairwise = pairwise, struc_zero = struc_zero, neg_lb = neg_lb,
         pseudo_sens = pseudo_sens, use_robust = use_robust,
+        pool_imputations = pool_imputations,
         n_cores = n_cores, verbose = verbose
     )
     names(results) <- available_types
@@ -269,7 +275,7 @@ run_diff_abundance <- function(
 .run_single <- function(ft, micara_obj, reference_level, disease_col, fix_effects,
                         exclude_covariates, rand_effect, p_adj_method, prv_cut,
                         alpha, pairwise, struc_zero, neg_lb, pseudo_sens,
-                        use_robust, n_cores, verbose) {
+                        use_robust, pool_imputations, n_cores, verbose) {
     feature_mat <- micara_obj[[ft]]
     metadata <- micara_obj$metadata
     
@@ -448,12 +454,12 @@ run_diff_abundance <- function(
     # Determine current feature type for dynamic message formatting ("taxa" or "pathways")
     cur_type <- if (exists("ft")) ft else "features"
     
-    fit <- withCallingHandlers(
+    fit_ancombc2 <- function(meta) withCallingHandlers(
         {
             ANCOMBC::ancombc2(
                 data          = feature_mat,
                 taxa_are_rows = taxa_are_rows,
-                meta_data     = metadata,
+                meta_data     = meta,
                 fix_formula  = fix_formula,
                 rand_formula = cur_rand_formula,
                 p_adj_method = p_adj_method,
@@ -476,10 +482,45 @@ run_diff_abundance <- function(
                 warning(custom_msg, call. = FALSE)
                 invokeRestart("muffleWarning") # Prevent original warning from printing
             }
+        },
+        message = function(m) {
+            # ANCOM-BC2 prints progress notes even with verbose = FALSE
+            if (!verbose) invokeRestart("muffleMessage")
         }
     )
     
-    res <- fit$res
+
+    ## One analysis, or one per completed dataset pooled with Rubin's rules
+    plan <- if (length(micara_obj$imputed_metadata) > 1L) {
+        .resolve_imputation_plan(micara_obj, valid_fix,
+            pool_imputations = pool_imputations, verbose = verbose,
+            caller = paste0("run_diff_abundance (", ft, ")")
+        )
+    } else {
+        list(pooled = FALSE)
+    }
+
+    imputation_res <- NULL
+    if (plan$pooled) {
+        if (verbose) {
+            message(
+                "[MiCARA] Fitting ANCOM-BC2 on each of ", plan$m, " completed datasets ",
+                "and pooling with Rubin's rules (", ft, ")."
+            )
+        }
+        imputation_res <- lapply(seq_len(plan$m), function(k) {
+            meta_k <- metadata
+            completed <- plan$metadata_list[[k]]
+            idx <- match(meta_k$sample_id, completed$sample_id)
+            for (v in plan$imputed_vars_used) meta_k[[v]] <- completed[[v]][idx]
+            fit_ancombc2(meta_k)$res
+        })
+        fit <- NULL
+        res <- .pool_ancombc2_res(imputation_res, alpha = alpha, p_adj_method = p_adj_method)
+    } else {
+        fit <- fit_ancombc2(metadata)
+        res <- fit$res
+    }
     
     
     ## Extract Significant Results into Tidy Long Format
@@ -512,7 +553,7 @@ run_diff_abundance <- function(
             return(NULL)
         }
         
-        data.frame(
+        out <- data.frame(
             feature = res[[feature_col]][sig_rows],
             disease = dl,
             lfc = res[[lfc_col]][sig_rows],
@@ -522,6 +563,13 @@ run_diff_abundance <- function(
             direction = ifelse(res[[lfc_col]][sig_rows] > 0, "enriched", "depleted"),
             stringsAsFactors = FALSE
         )
+        if (plan$pooled) {
+            rf_col <- paste0("robust_fraction_disease", dl)
+            out$df <- res[[paste0("df_disease", dl)]][sig_rows]
+            out$fmi <- res[[paste0("fmi_disease", dl)]][sig_rows]
+            out$robust_fraction <- if (rf_col %in% names(res)) res[[rf_col]][sig_rows] else NA_real_
+        }
+        out
     })
     
     significant <- do.call(rbind, significant_list)
@@ -564,6 +612,8 @@ run_diff_abundance <- function(
     structure(
         list(
             ancombc2_fit    = fit,
+            imputation_res  = imputation_res,
+            n_imputations   = if (plan$pooled) plan$m else 1L,
             res             = res,
             significant     = significant,
             feature_type    = ft,
