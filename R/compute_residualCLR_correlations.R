@@ -60,6 +60,12 @@
 #' @param retain_all_pairs Logical. If \code{TRUE}, each disease result also
 #'   stores every tested pair and its p/q values in \code{$all_links}.
 #'   Default \code{TRUE}.
+#' @param pool_imputations Logical; if \code{micara_obj} holds several
+#'   completed datasets from \code{\link{impute_metadata}} (\code{m > 1}) and
+#'   an imputed variable is among the covariates, repeat the analysis in each
+#'   completed dataset and pool the correlations on the Fisher z scale with
+#'   Rubin's rules (default TRUE). Pooled links must also have the same sign in
+#'   every completed dataset.
 #' @param verbose Logical; print progress and a disease-level summary.
 #'
 #' @return An object of class \code{micara_interactions}. It is a named list
@@ -151,6 +157,7 @@ compute_residualCLR_correlations <- function(micara_obj,
                                              min_samples_per_disease = 10L,
                                              min_residual_df = 3L,
                                              retain_all_pairs = TRUE,
+                                             pool_imputations = TRUE,
                                              verbose = TRUE) {
     ## ------------------------------------------------------------------
     ## 1. Validate inputs and resolve differential-abundance objects
@@ -351,22 +358,62 @@ compute_residualCLR_correlations <- function(micara_obj,
     ## 4. Run each disease independently
     ## ------------------------------------------------------------------
 
-    results <- lapply(diseases, function(disease_name) {
-        .process_one_disease(
-            disease                  = disease_name,
-            metadata                 = metadata,
-            clr_taxa                 = clr_taxa,
-            clr_pathways             = clr_pathways,
-            taxa_diffab              = taxa_diffab,
-            pathway_diffab           = pathway_diffab,
-            covariates               = covariates,
-            q_cutoff                 = q_cutoff,
-            r_cutoff                 = r_cutoff,
-            min_samples_per_disease  = as.integer(min_samples_per_disease),
-            min_residual_df          = as.integer(min_residual_df),
-            retain_all_pairs         = retain_all_pairs,
-            verbose                  = verbose
+    ## One analysis, or one per completed dataset pooled with Rubin's rules
+    metadata_list <- list(metadata)
+    if (length(micara_obj$imputed_metadata) > 1L) {
+        plan <- .resolve_imputation_plan(micara_obj, covariates,
+            pool_imputations = pool_imputations, verbose = verbose,
+            caller = "compute_residualCLR_correlations"
         )
+        if (plan$pooled) {
+            metadata_list <- lapply(plan$metadata_list, function(md) {
+                md <- as.data.frame(md, stringsAsFactors = FALSE)
+                md$sample_id <- as.character(md$sample_id)
+                md$disease <- make.names(as.character(md$disease))
+                md
+            })
+            if (verbose) {
+                message(
+                    "[MiCARA] Repeating the residual correlations in each of ",
+                    plan$m, " completed datasets and pooling on the Fisher z scale."
+                )
+            }
+        }
+    }
+    n_imputations <- length(metadata_list)
+
+    results <- lapply(diseases, function(disease_name) {
+        runs <- lapply(metadata_list, function(md) {
+            .process_one_disease(
+                disease                  = disease_name,
+                metadata                 = md,
+                clr_taxa                 = clr_taxa,
+                clr_pathways             = clr_pathways,
+                taxa_diffab              = taxa_diffab,
+                pathway_diffab           = pathway_diffab,
+                covariates               = covariates,
+                q_cutoff                 = q_cutoff,
+                r_cutoff                 = r_cutoff,
+                min_samples_per_disease  = as.integer(min_samples_per_disease),
+                min_residual_df          = as.integer(min_residual_df),
+                retain_all_pairs         = retain_all_pairs || n_imputations > 1L,
+                verbose                  = verbose && n_imputations == 1L
+            )
+        })
+        if (n_imputations == 1L) {
+            return(runs[[1L]])
+        }
+        pooled <- .pool_interaction_runs(runs, q_cutoff = q_cutoff, r_cutoff = r_cutoff)
+        if (verbose && identical(pooled$status, "analysed")) {
+            message(
+                "[MiCARA] ", disease_name, ": ", pooled$n_pairs_tested,
+                " tested pair(s); ", nrow(pooled$links), " retained link(s) after pooling."
+            )
+        }
+        if (!retain_all_pairs) {
+            pooled["all_links"] <- list(NULL)
+        }
+        pooled
     })
     names(results) <- diseases
 
@@ -400,7 +447,11 @@ compute_residualCLR_correlations <- function(micara_obj,
         p_adjust_method = "BH_within_disease",
         q_cutoff = q_cutoff,
         r_cutoff = r_cutoff,
-        threshold_rule = "q < q_cutoff and abs(rho) > r_cutoff",
+        threshold_rule = if (n_imputations > 1L) {
+            "q < q_cutoff, abs(rho) > r_cutoff and the same sign in every completed dataset"
+        } else {
+            "q < q_cutoff and abs(rho) > r_cutoff"
+        },
         taxa_pseudocount = taxa_clr_result$pseudocount,
         pathway_pseudocount = pathway_clr_result$pseudocount,
         taxa_all_zero_removed = taxa_clr_result$removed_all_zero_features,
@@ -408,6 +459,7 @@ compute_residualCLR_correlations <- function(micara_obj,
         min_samples_per_disease = as.integer(min_samples_per_disease),
         min_residual_df = as.integer(min_residual_df),
         retain_all_pairs = retain_all_pairs,
+        n_imputations = n_imputations,
         skipped_no_pathways = skipped_no_pathways,
         skipped_no_taxa = skipped_no_taxa
     )

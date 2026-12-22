@@ -341,3 +341,85 @@
     }
     pooled_res
 }
+
+
+#' Pool one disease's residual correlations across completed datasets
+#'
+#' Spearman correlations of the residualised CLR abundances are pooled on the
+#' Fisher z scale with Rubin's rules, using the within-imputation variance
+#' 1.06 / (residual_df - 2) (Fieller, Hartley and Pearson, 1957) and a normal
+#' reference distribution. q-values are recomputed within the disease after
+#' pooling. A link is retained when q < \code{q_cutoff},
+#' |rho| > \code{r_cutoff} and the correlation has the same sign in every
+#' completed dataset. If no sample of the disease had an imputed value, all
+#' runs are identical and the first run is returned unchanged.
+#'
+#' @param runs List of \code{.process_one_disease()} results, one per
+#'   completed dataset, all with \code{all_links}.
+#' @param q_cutoff,r_cutoff Thresholds as in
+#'   \code{compute_residualCLR_correlations()}.
+#' @return One disease result in the same layout, with \code{fmi} and
+#'   \code{sign_consistent} columns in \code{links} and \code{all_links} and an
+#'   \code{n_imputations} element.
+#' @keywords internal
+#' @noRd
+.pool_interaction_runs <- function(runs, q_cutoff, r_cutoff) {
+    pooled <- runs[[1L]]
+    pooled$n_imputations <- length(runs)
+
+    analysed <- vapply(runs, function(x) identical(x$status, "analysed"), logical(1))
+    if (!all(analysed)) {
+        return(pooled)
+    }
+
+    key <- function(tab) paste(tab$taxon, tab$pathway, sep = "\r")
+    pairs <- Reduce(intersect, lapply(runs, function(x) key(x$all_links)))
+    rho <- matrix(
+        vapply(runs, function(x) x$all_links$rho[match(pairs, key(x$all_links))],
+               numeric(length(pairs))),
+        nrow = length(pairs)
+    )
+    first <- pooled$all_links[match(pairs, key(pooled$all_links)), , drop = FALSE]
+
+    identical_runs <- all(apply(rho, 1L, function(x) length(unique(x)) == 1L))
+    if (identical_runs) {
+        all_links <- first
+        all_links$fmi <- rep(0, nrow(all_links))
+        all_links$sign_consistent <- rep(TRUE, nrow(all_links))
+    } else {
+        residual_df <- vapply(runs, function(x) as.numeric(x$residual_df), numeric(1))
+        z <- atanh(pmax(pmin(rho, 1 - 1e-12), -1 + 1e-12))
+        U <- matrix(1.06 / (residual_df - 2), nrow = nrow(z), ncol = ncol(z), byrow = TRUE)
+        pl <- .pool_rubin_matrix(z, U, dfcom = Inf)
+
+        all_links <- data.frame(
+            taxon = first$taxon,
+            pathway = first$pathway,
+            rho = tanh(pl$estimate),
+            p = pl$p,
+            stringsAsFactors = FALSE
+        )
+        all_links$q <- stats::p.adjust(all_links$p, method = "BH")
+        all_links$direction <- ifelse(
+            is.na(all_links$rho), NA_character_,
+            ifelse(all_links$rho > 0, "positive",
+                ifelse(all_links$rho < 0, "negative", "zero")
+            )
+        )
+        all_links$fmi <- pl$fmi
+        all_links$sign_consistent <- pl$sign_consistent
+    }
+    rownames(all_links) <- NULL
+
+    links <- all_links[
+        !is.na(all_links$q) & all_links$q < q_cutoff &
+            abs(all_links$rho) > r_cutoff & all_links$sign_consistent %in% TRUE, ,
+        drop = FALSE
+    ]
+    rownames(links) <- NULL
+
+    pooled$all_links <- all_links
+    pooled$links <- links
+    pooled$n_pairs_tested <- nrow(all_links)
+    pooled
+}
