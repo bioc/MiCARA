@@ -74,8 +74,8 @@
     if (!pool_imputations) {
         warning(
             caller, ": 'pool_imputations = FALSE' analyses only one of the ",
-            m, " completed datasets (the one in micara_obj$metadata). Standard ",
-            "errors, p-values and q-values ",
+            m, " completed datasets (the one in micara_obj$metadata). SEs, ",
+            "p-values and q-values ",
             "then ignore the uncertainty due to missing covariate values; use ",
             "this setting for exploratory runs only.",
             call. = FALSE
@@ -217,7 +217,7 @@
     Q <- as.matrix(Q)
     U <- as.matrix(U)
     if (!identical(dim(Q), dim(U))) {
-        stop("Internal error: estimate and variance matrices differ in shape.", call. = FALSE)
+        stop("Internal check failed: estimate and variance matrices differ in shape.", call. = FALSE)
     }
     n_par <- nrow(Q)
     m <- ncol(Q)
@@ -225,7 +225,7 @@
     dfcom[is.na(dfcom)] <- Inf
 
     if (m < 2L) {
-        stop("Internal error: at least two completed datasets are required for pooling.", call. = FALSE)
+        stop("Internal check failed: at least two completed datasets are required for pooling.", call. = FALSE)
     }
 
     na_num <- rep(NA_real_, n_par)

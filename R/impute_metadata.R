@@ -298,8 +298,8 @@ impute_metadata <- function(micara_obj,
     if (m == 1L) {
         warning(
             "Using a single imputed dataset (m = 1) does not account for the ",
-            "uncertainty due to missing data: downstream standard errors and ",
-            "p-values will be too small. Multiple imputation (m >= 5), with ",
+            "uncertainty due to missing data, so downstream SEs and p-values will be ",
+            "too small. Multiple imputation (m >= 5), with ",
             "results pooled by Rubin's rules, is recommended; computation time ",
             "increases with m.",
             call. = FALSE
