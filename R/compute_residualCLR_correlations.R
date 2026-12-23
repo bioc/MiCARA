@@ -73,7 +73,10 @@
 #'   \describe{
 #'     \item{status}{\code{"analysed"} or \code{"skipped"}.}
 #'     \item{reason}{Reason for skipping, otherwise \code{NA}.}
-#'     \item{links}{Associations passing both thresholds.}
+#'     \item{links}{Associations passing both thresholds. Pooled analyses
+#'       also report the fraction of missing information (\code{fmi}) and
+#'       \code{sign_consistent}, and require the same sign in every
+#'       completed dataset.}
 #'     \item{all_links}{All tested associations when
 #'       \code{retain_all_pairs = TRUE}.}
 #'     \item{node_directions}{Differential-abundance directions for tested
@@ -82,6 +85,8 @@
 #'       Covariate provenance for that disease.}
 #'     \item{n_samples, residual_df, n_taxa_tested, n_pathways_tested,
 #'       n_pairs_tested}{Analysis scope and model diagnostics.}
+#'     \item{n_imputations}{Number of pooled completed datasets (pooled
+#'       analyses only).}
 #'   }
 #'
 #'   The object carries \code{"summary"} and \code{"settings"} attributes.

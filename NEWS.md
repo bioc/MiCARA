@@ -1,3 +1,13 @@
+# MiCARA 1.1.1
+
+## Pooled multiple imputation
+
+* `impute_metadata()` keeps all `m` completed datasets in the new element `imputed_metadata`. `m = 1` (single imputation) remains the default, now with a warning that at least `m = 5` is recommended.
+* `run_diff_abundance()` fits ANCOM-BC2 to every completed dataset and pools the log-fold changes with Rubin's rules, with Barnard-Rubin degrees of freedom; multiplicity is adjusted after pooling. A feature is significant when its pooled q-value is at most `alpha` and its log-fold change has the same sign in every completed dataset (with `use_robust = TRUE`, it must also pass the pseudo-count sensitivity analysis in every completed dataset). The results report the fraction of missing information (`fmi`) and `robust_fraction`.
+* `compute_residualCLR_correlations()` pools the residual Spearman correlations on the Fisher z scale across completed datasets and keeps links with the same sign in every completed dataset.
+* New argument `pool_imputations` (default `TRUE`) in both functions; pooling is skipped automatically when no imputed variable is in the model.
+* ANCOM-BC2 progress messages are hidden when `verbose = FALSE`.
+
 # MiCARA 0.99.3
 
 ## Changes in response to the Bioconductor review

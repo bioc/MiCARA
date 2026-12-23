@@ -20,9 +20,10 @@ MiCARA follows a streamlined 5-step pipeline:
     abundances to a count-like scale when `number_reads` is available
     and filters out high-missingness covariates (\>30%).
 2.  **`impute_metadata()`** *(Optional)* — Imputes remaining missing
-    metadata values (\<30%). \> **When to skip:** Skip if your metadata
-    is 100% complete or if your study protocol requires Complete Case
-    Analysis (CCA).
+    metadata values (\<30%); with `m = 5` or more, downstream results
+    are pooled across imputations with Rubin’s rules. \> **When to
+    skip:** Skip if your metadata is 100% complete or if your study
+    protocol requires Complete Case Analysis (CCA).
 3.  **`run_diff_abundance()`** — Performs ANCOM-BC2 differential
     abundance on taxa and pathways.
 4.  **`compute_residualCLR_correlations()`** — Infers residual

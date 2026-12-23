@@ -23,6 +23,20 @@
 #' flags (\code{diff_robust_disease...}) calculated across pseudo-count additions,
 #' providing high confidence against false positives in sparse microbiome data.
 #'
+#' \strong{Multiple imputation:}
+#' If \code{micara_obj} was imputed with \code{m > 1}
+#' (\code{\link{impute_metadata}}) and an imputed covariate is in the model,
+#' ANCOM-BC2 is fitted to every completed dataset and the log-fold changes are
+#' pooled with Rubin's rules (Rubin, 1987), using Barnard-Rubin (1999)
+#' degrees of freedom based on those of ANCOM-BC2. Multiplicity is adjusted
+#' after pooling. A feature is significant when its pooled q-value is at most
+#' \code{alpha} and its log-fold change has the same sign in every completed
+#' dataset; with \code{use_robust = TRUE}, it must also pass the pseudo-count
+#' sensitivity analysis in every completed dataset. The \code{significant}
+#' table then also reports the degrees of freedom (\code{df}), the fraction
+#' of missing information (\code{fmi}) and the share of completed datasets
+#' passing the sensitivity analysis (\code{robust_fraction}).
+#'
 #' @param micara_obj An object of class \code{micara_input} (or \code{micara_imputed}),
 #'   as returned by \code{\link{validate_inputs}} or \code{\link{impute_metadata}}.
 #' @param feature_type Character vector specifying feature matrices to analyze:
@@ -65,6 +79,11 @@
 #' @return If a single \code{feature_type} is analyzed, an object of class
 #'   \code{"micara_diffab"}. If multiple feature types are analyzed, a named list
 #'   of \code{"micara_diffab"} objects with class \code{"micara_diffab_list"}.
+#'   Each \code{"micara_diffab"} object holds \code{significant},
+#'   \code{res} and the model settings. When results are pooled across
+#'   imputations, \code{ancombc2_fit} is \code{NULL}, \code{imputation_res}
+#'   holds the ANCOM-BC2 result table of each completed dataset and
+#'   \code{n_imputations} gives their number (1 otherwise).
 #'
 #' @importFrom ANCOMBC ancombc2
 #' @importFrom stats relevel na.omit

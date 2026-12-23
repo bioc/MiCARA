@@ -43,7 +43,11 @@ print.micara_input <- function(x, ...) {
     if (isTRUE(x$imputation_performed)) {
         lines <- c(lines, paste0(
             "  Imputed:      ", paste(x$imputed_vars, collapse = ", "),
-            " (single imputation)"
+            if (length(x$imputed_metadata) > 1L) {
+                paste0(" (", length(x$imputed_metadata), " completed datasets, pooled downstream)")
+            } else {
+                " (single imputation)"
+            }
         ))
     }
     lines <- c(lines, "Tables: x$taxa, x$pathways, x$metadata")
@@ -78,6 +82,12 @@ print.micara_interactions <- function(x, ...) {
             "  Thresholds:  q < ", settings$q_cutoff, " (BH within disease) and |rho| > ",
             settings$r_cutoff
         ))
+        if (isTRUE(settings$n_imputations > 1L)) {
+            lines <- c(lines, paste0(
+                "  Imputation:  pooled over ", settings$n_imputations,
+                " completed datasets (Fisher z, Rubin's rules)"
+            ))
+        }
     }
     global <- attr(x, "global_fdr")
     if (!is.null(global)) {
@@ -141,6 +151,9 @@ print.micara_interactions <- function(x, ...) {
         paste0("  Random effect:    ", random),
         paste0("  Reference level:  ", x$reference_level),
         paste0("  Flags:            ", if (isTRUE(x$use_robust)) "robust (pseudo-count sensitivity)" else "standard"),
+        if (isTRUE(x$n_imputations > 1L)) {
+            paste0("  Imputation:       pooled over ", x$n_imputations, " completed datasets (Rubin's rules)")
+        },
         paste0("  Significant:      ", sig_text)
     )
 }

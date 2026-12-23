@@ -73,8 +73,9 @@
 
     if (!pool_imputations) {
         warning(
-            caller, ": 'pool_imputations = FALSE' analyses only the first of ",
-            m, " completed datasets. Standard errors, p-values and q-values ",
+            caller, ": 'pool_imputations = FALSE' analyses only one of the ",
+            m, " completed datasets (the one in micara_obj$metadata). Standard ",
+            "errors, p-values and q-values ",
             "then ignore the uncertainty due to missing covariate values; use ",
             "this setting for exploratory runs only.",
             call. = FALSE

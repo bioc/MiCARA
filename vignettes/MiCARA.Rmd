@@ -112,7 +112,7 @@ micara_obj <- validate_inputs(mae, experiments = c(taxa = "metaphlan", pathways 
 
 ### Step 2: Handling Missing Metadata (Optional)
 
-Missing covariate values would otherwise lead to samples being dropped during model fitting (complete-case analysis). `impute_metadata()` imputes them with MICE. It performs single imputation: one completed dataset is used for the downstream analysis, so p-values do not include the uncertainty from the imputation (see `?impute_metadata`). Pooling across multiple imputations is planned for a future release.
+Missing covariate values would otherwise lead to samples being dropped during model fitting (complete-case analysis). `impute_metadata()` imputes them with MICE. By default it performs single imputation (`m = 1`): one completed dataset is used downstream, so p-values do not include the uncertainty from the imputation, and a warning says so. With `m = 5` or more (recommended), all completed datasets are kept, and `run_diff_abundance()` and `compute_residualCLR_correlations()` repeat their analysis in each of them and pool the results with Rubin's rules (see `?impute_metadata`). Computation time increases with `m`.
 
 **When to use `impute_metadata()`:**
 
@@ -129,6 +129,12 @@ If you skip imputation, downstream functions check the requested covariates for 
 ```{r impute-step, eval = TRUE}
 # Optional: Impute remaining missing metadata values (<30%)
 micara_obj <- impute_metadata(micara_obj)
+```
+
+For multiple imputation with pooled downstream results:
+
+```{r impute-multiple, eval = FALSE}
+micara_obj <- impute_metadata(micara_obj, m = 5)
 ```
 
 ### Step 3: Differential Abundance Analysis

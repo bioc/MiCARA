@@ -67,3 +67,35 @@ test_that("print.micara_interactions lists each disease", {
     expect_output(print(interactions), "T2D +analysed +12 +3 \\(2/1\\)")
     expect_output(print(interactions), "CRC +skipped")
 })
+test_that("print methods report pooled multiple imputation", {
+    d <- make_test_data(abundance_scale = "counts", covariate_missing_frac = 0.2)
+    validated <- validate_inputs(d$taxa, d$pathways, d$metadata, verbose = FALSE)
+    imputed <- impute_metadata(validated, impute_vars = "BMI", m = 3, verbose = FALSE)
+
+    expect_output(print(imputed), "Imputed: +BMI \\(3 completed datasets, pooled downstream\\)")
+
+    diffab <- structure(
+        list(
+            res = data.frame(),
+            significant = data.frame(
+                feature = character(0), disease = character(0),
+                lfc = numeric(0), direction = character(0)
+            ),
+            feature_type = "taxa",
+            fix_formula = "BMI + disease",
+            rand_formula = NULL,
+            reference_level = "healthy",
+            use_robust = FALSE,
+            n_imputations = 3L
+        ),
+        class = "micara_diffab"
+    )
+    expect_output(print(diffab), "pooled over 3 completed datasets")
+
+    interactions <- structure(
+        list(T2D = list(status = "analysed", links = data.frame(direction = "positive"), n_pairs_tested = 4L)),
+        class = c("micara_interactions", "list")
+    )
+    attr(interactions, "settings") <- list(q_cutoff = 0.05, r_cutoff = 0.2, n_imputations = 3L)
+    expect_output(print(interactions), "pooled over 3 completed datasets")
+})
